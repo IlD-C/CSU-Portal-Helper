@@ -45,12 +45,13 @@ try {
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $out $item.Value),$true)
     }
 } finally { $archive.Dispose() }
-$files='Program.cs','Panel.cs','Portal.cs','Probe.cs','Browser.cs' | ForEach-Object { Join-Path $src $_ }
+$files='Program.cs','Panel.cs','Portal.cs','Probe.cs','Browser.cs','Monitor.cs','Updates.cs','Updater.cs' | ForEach-Object { Join-Path $src $_ }
 $script=Join-Path $src 'form.js'
 $icon=Join-Path $src 'app.ico'
 $core=Join-Path $out 'Microsoft.Web.WebView2.Core.dll'
 $exe=Join-Path $out '校园网助手.exe'
-& $compiler /nologo /utf8output /codepage:65001 /platform:x64 /target:winexe /optimize+ "/win32icon:$icon" "/resource:$icon,app.ico" "/out:$exe" "/resource:$script,form.js" /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Runtime.Serialization.dll /r:Microsoft.CSharp.dll "/r:$core" $files
+& $compiler /nologo /utf8output /codepage:65001 /platform:x64 /target:winexe /optimize+ "/win32icon:$icon" "/resource:$icon,app.ico" "/out:$exe" "/resource:$script,form.js" /r:System.IO.Compression.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Runtime.Serialization.dll /r:Microsoft.CSharp.dll "/r:$core" $files
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '使用说明.txt') -Destination $out -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination $out -Force
 Write-Output 'Build complete. Output is in bin\win-x64.'
