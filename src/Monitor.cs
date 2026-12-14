@@ -38,7 +38,7 @@ namespace CsuAssist
             return (Pref)flags;
         }
 
-        int balloonPage,normalSeconds=10,consecutiveFailures,reconnectCount,queuedChange;
+        int balloonPage,normalSeconds=10,consecutiveFailures,reconnectCount,queuedChange,networkEpoch;
         bool subscribed,longSent,vpnSent,unrecognizedSent,authenticatedWaiting,needsLoginSent;
         string pendingLink;
         State? displayedState;
@@ -81,6 +81,9 @@ namespace CsuAssist
         void AvailabilityChanged(object sender,NetworkAvailabilityEventArgs args){QueueNetworkChange();}
         void QueueNetworkChange()
         {
+            // Invalidate the old page immediately, before the UI debounce fires.
+            // Unplugging and reconnecting can leave the same adapter and address.
+            Interlocked.Increment(ref networkEpoch);
             if(Interlocked.Exchange(ref queuedChange,1)!=0)return;
             try{
                 ui.BeginInvoke(new Action(()=>{
@@ -117,7 +120,12 @@ namespace CsuAssist
         {
             loss.Reset();longSent=vpnSent=unrecognizedSent=authenticatedWaiting=needsLoginSent=false;
         }
-        static bool Healthy(State s){return s==State.Internet||s==State.Online;}
+        bool SameConnection(int epoch,string link)
+        {
+            return epoch==Volatile.Read(ref networkEpoch) && link==Portal.CurrentLink()
+                && epoch==Volatile.Read(ref networkEpoch);
+        }
+        static bool Healthy(State s){return s==State.Internet||s==State.Online||s==State.InternetOnly;}
         static bool DelayChecks(State s)
         {
             return !Healthy(s)&&s!=State.Login&&s!=State.BadCredentials&&s!=State.Error;
@@ -232,12 +240,13 @@ namespace CsuAssist
                     (state==State.Online?"校园网认证正常，外网探测通过。":"外网检测已恢复。");
                 if(automatic)message=campusOnly?"已确认校园网自动登录成功。":"已确认校园网自动登录成功，外网探测通过。";
                 else if(authenticatedWaiting)message="校园网已认证，外网检测已恢复。";
-                Report(message+" 自发现异常起约 "+duration+"。",true,
+                if(state==State.InternetOnly)message=Portal.Describe(state);
+                Report(state==State.InternetOnly?message:message+" 自发现异常起约 "+duration+"。",true,
                     automatic?Pref.Success:Pref.Recovery,automatic?"校园网已自动重连":"网络已恢复",3);
                 displayUntil=DateTime.UtcNow.AddSeconds(12);
                 EndLoss();
             }
-            else Report(Portal.Describe(campusOnly?State.Online:State.Internet),false);
+            else Report(Portal.Describe(state==State.InternetOnly?state:campusOnly?State.Online:State.Internet),false);
             if(!campusOnly)ConsiderUpdate();
         }
 
@@ -245,10 +254,11 @@ namespace CsuAssist
         // submit again merely because a timer elapsed or a public site responded.
         async Task ConfirmPending(int id)
         {
-            var same=Portal.CurrentLink()==pendingLink;
+            int epoch=Volatile.Read(ref networkEpoch);
+            var same=SameConnection(epoch,pendingLink);
             State after=same?await Portal.Check():State.OtherNetwork;
             if(!Active(id))return;
-            if(!same||Portal.CurrentLink()!=pendingLink)
+            if(!same||!SameConnection(epoch,pendingLink))
             {
                 Waiting(State.OtherNetwork,"连接已变化。等待原网络恢复，或手动核对后重新启用。");return;
             }
@@ -256,7 +266,7 @@ namespace CsuAssist
             {
                 var saved=LocalData.Load(LocalData.FileName);
                 if(!saved.Enabled||!saved.NeedsReview||saved.MonitorOnly){timer.Stop();StopEvents();return;}
-                await ConfirmOnline(saved,id,pendingLink,true);return;
+                await ConfirmOnline(saved,id,pendingLink,true,epoch);return;
             }
             if(after==State.Login||after==State.BadCredentials||after==State.Error)
             {
@@ -272,7 +282,7 @@ namespace CsuAssist
             string text="E302  "+detail+" 仅核对结果，不重复提交。";
             ShowDiagnostics(state,text,false);Report(text,false);
         }
-        async Task ConfirmOnline(Settings data,int id,string originalLink,bool attempted)
+        async Task ConfirmOnline(Settings data,int id,string originalLink,bool attempted,int epoch)
         {
             if(attempted)
             {
@@ -282,7 +292,7 @@ namespace CsuAssist
             if(campusOnly){Connected(State.Online,attempted);return;}
             bool restored=await watch.HasInternet();
             if(!Active(id))return;
-            if(Portal.CurrentLink()!=originalLink)
+            if(!SameConnection(epoch,originalLink))
             {
                 Report("认证后网络已切换，将重新检测当前网络。",false);return;
             }

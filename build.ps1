@@ -45,7 +45,7 @@ try {
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $out $item.Value),$true)
     }
 } finally { $archive.Dispose() }
-$files='Program.cs','Panel.cs','Portal.cs','Probe.cs','Browser.cs','Monitor.cs','Updates.cs','Updater.cs' | ForEach-Object { Join-Path $src $_ }
+$files='Program.cs','Panel.cs','TrayGlyph.cs','Portal.cs','Probe.cs','Browser.cs','Monitor.cs','Updates.cs','Updater.cs' | ForEach-Object { Join-Path $src $_ }
 $script=Join-Path $src 'form.js'
 $icon=Join-Path $src 'app.ico'
 $core=Join-Path $out 'Microsoft.Web.WebView2.Core.dll'

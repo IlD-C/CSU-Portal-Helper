@@ -17,8 +17,8 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.2.0")]
+[assembly: AssemblyFileVersion("0.2.2.0")]
 
 namespace CsuAssist
 {
@@ -34,7 +34,7 @@ namespace CsuAssist
     // are read. A GitHub asset digest is a checksum, not an independent signature.
     internal static class Updater
     {
-        internal const string Current="v0.2.0";
+        internal const string Current="v0.2.2";
         const string Repo="IlD-C/CSU-Portal-Helper";
         const string Api="https://api.github.com/repos/"+Repo+"/releases/latest";
         const string Releases="https://github.com/"+Repo+"/releases/";

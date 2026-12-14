@@ -235,6 +235,20 @@ namespace CsuAssist
 
     internal class MainPanel : Form
     {
+        internal event Action TrayStyleChanged;
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // Settings, system colours, display, DPI and theme changes. No polling.
+            switch(m.Msg)
+            {
+                case 0x001A: case 0x0015: case 0x007E: case 0x02E0: case 0x031A:
+                    var changed=TrayStyleChanged;
+                    if(changed!=null && !IsDisposed)changed();
+                    break;
+            }
+        }
+
         internal readonly TextBox Account=new TextBox(),Password=new TextBox(),Primary=new TextBox(),Secondary=new TextBox();
         internal readonly ComboBox Carrier=new ComboBox();
         internal readonly CheckBox Startup=new CheckBox(),HideOnClose=new CheckBox(),Notify=new CheckBox();
@@ -528,11 +542,11 @@ namespace CsuAssist
         {
             var policyLabel=LabelAt(p,"何时尝试登录",0,6,229,32,bold,Ink);
             ButtonAt(p,ResetPolicy,"恢复默认",608,4,100,32,2);
-            var policyHint=LabelAt(p,"检测站点不可达时，助手会向校园网认证页核实。只有连续确认需要登录才会操作。",0,42,706,26,normal,Quiet);
-            Help("外网检测都未通过时，助手会检查学校认证页。\n选“校园网”时直接检查认证页。\n网络切换或认证状态不明确时会跳过本次登录。",policyLabel,policyHint);
+            var policyHint=LabelAt(p,"连续确认需要登录后，填表前会再检查一次。外网恢复或认证页不可达时跳过登录。",0,42,706,26,normal,Quiet);
+            Help("普通模式下，主站或备用站任一可达就跳过自动登录。\n即使通过其他网卡联网，也不会自动提交。\n选“校园网”时只复查认证页，不访问外网。\n复查时断网或切换网络，不消耗登录冷却。",policyLabel,policyHint);
             Help("只还原本页的登录策略。默认确认 2 次，\n两次间隔 2 秒，登录冷却 30 分钟。\n点“保存并启用”后生效。",ResetPolicy);
             Number(p,ConfirmCount,"连续确认",0,86,2,5,2,"次",
-                "含首次检测。每次都确认需要认证才登录或提醒。\n次数越多，越能避开短暂断网，但等待更久。");
+                "含首次检测。每次都确认需要认证才登录或提醒。\n实际填表前还会额外复查一次，不计入此次数。");
             Number(p,ConfirmDelay,"复核间隔",362,86,1,60,2,"秒",
                 "发现需要登录后，等待多久再确认一次。\n例如确认 3 次、间隔 2 秒，共等待 4 秒，\n另加实际检测所需时间。");
             Number(p,Cooldown,"登录冷却",0,141,5,180,30,"分钟",
@@ -611,7 +625,7 @@ namespace CsuAssist
         }
         void BuildUpdates(Panel p)
         {
-            var version=LabelAt(p,"校园网助手  v0.2.0",0,6,175,34,section,Ink);
+            var version=LabelAt(p,"校园网助手  v0.2.2",0,6,175,34,section,Ink);
             var badge=new Surface(Tint,Color.Transparent,12);
             Put(p,badge,181,10,100,26);
             var local=LabelAt(badge,"正式版",10,3,80,20,small,Accent);

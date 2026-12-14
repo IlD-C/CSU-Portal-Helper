@@ -269,7 +269,7 @@ namespace CsuAssist
             return true;
         }
         internal Task<State> Check(bool campusOnly) {return Check(campusOnly,false);}
-        internal async Task<State> Check(bool campusOnly,bool preferCampus)
+        internal async Task<State> Check(bool campusOnly,bool preferCampus,bool skipIfReachable=false)
         {
             RouteNeedsReview=null;
             try
@@ -283,7 +283,10 @@ namespace CsuAssist
                     RouteNeedsReview=verifyRoute();
                     if(!RouteNeedsReview.Value)return State.Internet;
                     // A healthy public endpoint on another interface is not proof of campus login.
-                    return await portal();
+                    State campus=await portal();
+                    // A successful public probe vetoes automatic submission even
+                    // when the campus portal on another route still shows a form.
+                    return skipIfReachable && campus==State.Login ? State.InternetOnly : campus;
                 }
                 State state=await portal();
                 return state==State.Online ? State.ExternalIssue : state;

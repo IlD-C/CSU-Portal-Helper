@@ -131,7 +131,7 @@ namespace CsuAssist
 
         // A manual inspection supplies no credentials and no beforeFill callback.
         internal static async Task<string> Run(IntPtr owner,string dataPath,Settings request,Func<bool> stillActive,
-            Action beforeFill)
+            Action beforeFill,Func<Task<bool>> confirmNetwork=null)
         {
             var env=await Limit(CoreWebView2Environment.CreateAsync(null,dataPath,null),15000);
             var opts=env.CreateCoreWebView2ControllerOptions();
@@ -231,8 +231,27 @@ namespace CsuAssist
                 if(!Portal.IsHome(view.Source))return "redirect";
                 if(beforeFill==null)return "dry";
                 if(String.IsNullOrEmpty(request.Account)||String.IsNullOrEmpty(request.Password))return "empty";
+                // WebView startup and page rendering can outlast a temporary outage.
+                // No credential script or durable attempt lock until fresh evidence agrees.
+                if(confirmNetwork==null)return "deferred";
+                bool allowed=await confirmNetwork();
+                if(!stillActive())return "stopped";
+                if(!allowed)return "deferred";
+                if(failure!=null)return failure;
+                if(!Portal.IsHome(view.Source))return "redirect";
+                // The page may have changed while the network checks were in flight.
+                result=await Limit(view.ExecuteScriptAsync(check),3500);
+                if(!stillActive())return "stopped";
+                if(failure!=null)return failure;
+                if(!Portal.IsHome(view.Source))return "redirect";
+                if(result!="\"ready\"")
+                {
+                    if(result=="\"blocked\"")return await InlineFailure(view)??"form";
+                    return FormCode(result);
+                }
                 string call=script+"("+Quote(request.Account)+","+Quote(request.Password)+","+Quote(request.Carrier)+")";
                 beforeFill();
+                if(!stillActive())return "stopped";
                 sent=true;
                 // This is the only call that can fill a form or click the log-in button.
                 result=await Limit(view.ExecuteScriptAsync(call),6500);

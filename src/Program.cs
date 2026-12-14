@@ -12,6 +12,7 @@ namespace CsuAssist
     {
         readonly MainPanel ui=new MainPanel();
         readonly NotifyIcon tray=new NotifyIcon();
+        readonly TrayGlyph trayGlyph;
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer { Interval=10000 };
         Watch watch=new Watch();
         bool busy,closed,exitRequested,campusOnly,monitorOnly,hideOnClose,quiet,submitting;
@@ -47,10 +48,9 @@ namespace CsuAssist
         Program(bool background,EventWaitHandle signal)
         {
             if(!background) MainForm=ui;
-            var embedded=typeof(Program).Assembly.GetManifestResourceStream("app.ico");
-            if(embedded!=null) using(embedded)
-                using(var icon=new Icon(embedded,16,16)) tray.Icon=(Icon)icon.Clone();
-            if(tray.Icon==null) tray.Icon=ui.Icon;
+            tray.Icon=ui.Icon;
+            trayGlyph=new TrayGlyph(tray);
+            ui.TrayStyleChanged+=trayGlyph.Refresh;
             tray.Text="校园网助手";
             tray.DoubleClick+=(s,e)=>Open();
             tray.BalloonTipClicked+=(s,e)=>{Open();ui.SelectPage(balloonPage);};
@@ -62,7 +62,6 @@ namespace CsuAssist
             tray.ContextMenuStrip.Items.Add("关于与更新",null,(s,e)=>{Open();ui.SelectPage(4);});
             tray.ContextMenuStrip.Items.Add("暂停监测",null,(s,e)=>Pause());
             tray.ContextMenuStrip.Items.Add("退出",null,(s,e)=>{if(!maintaining){exitRequested=true;ui.Close();}});
-            tray.Visible=true;
             ui.EnableButton.Click+=(s,e)=>Enable();
             ui.PauseButton.Click+=(s,e)=>Pause();
             ui.ClearButton.Click+=(s,e)=>Clear();
@@ -85,7 +84,9 @@ namespace CsuAssist
             };
             ui.FormClosed+=(s,e)=>{
                 if(receiver!=null)receiver.Unregister(null);
+                ui.TrayStyleChanged-=trayGlyph.Refresh;
                 timer.Dispose();networkDebounce.Dispose();tray.Visible=false;tray.Dispose();
+                trayGlyph.Dispose();
                 if(background)ExitThread();
             };
             timer.Tick+=(s,e)=>Inspect(true);
@@ -117,6 +118,7 @@ namespace CsuAssist
             }
             catch {Status("本机设置无法读取，请检查检测网址或清除设置后重新配置。");}
             RefreshButtons();
+            tray.Visible=true;
             ui.VisibleChanged+=(s,e)=>{
                 if(ui.Visible && !closed && latestStatus!=null)ui.Status.Text=latestStatus;
             };
@@ -200,6 +202,7 @@ namespace CsuAssist
             ui.Saved.Text=timer.Enabled? current+(timer.Interval!=normalSeconds*1000?"  ·  自适应检测":"")+"  ·  每 "+(timer.Interval/1000)+" 秒检测":
                 (saved?"已暂停  ·  设置已保存":"尚未启用");
             tray.Text=timer.Enabled?"校园网助手 · "+current:"校园网助手 · 已暂停";
+            trayGlyph.SetPaused(!timer.Enabled);
             RefreshUpdateButtons();
         }
         void Status(string text)
@@ -357,6 +360,30 @@ namespace CsuAssist
             ui.Diagnostics.Text="已暂停。"+message;
             Report("已暂停。"+message,true,Pref.Failure,"校园网登录需要处理");
         }
+        // Apply the same recovery and pause rules to both the initial decision
+        // and the final observation taken after the page has loaded.
+        bool NeedsSignIn(State state)
+        {
+            if(Healthy(state)){Connected(state,false);return false;}
+            AdjustInterval(state);
+            ShowDiagnostics(state,null,false);
+            ObserveLoss(state);
+            if(monitorOnly)
+            {
+                if(state==State.Login)
+                {
+                    Report("校园网需要登录，请点“打开认证页”手动登录。",!needsLoginSent,Pref.Failure,"校园网需要登录");
+                    needsLoginSent=true;
+                }
+                else Report(StateText(state),state==State.Error||state==State.BadCredentials);
+                return false;
+            }
+            if(state==State.Error||state==State.BadCredentials)
+            {StopForReview(LocalData.Load(LocalData.FileName),StateText(state));return false;}
+            if(state==State.Login)return true;
+            Report(StateText(state),false);
+            return false;
+        }
         async void Inspect(bool automatic)
         {
             if(closed || maintaining || (automatic&&!timer.Enabled))return;
@@ -412,9 +439,11 @@ namespace CsuAssist
                     return;
                 }
                 if(pendingLink!=null){await ConfirmPending(id);return;}
+                int epoch=Volatile.Read(ref networkEpoch);
                 var originalLink=Portal.CurrentLink();
-                var state=await watch.Check(campusOnly,Has(Pref.PreferCampus));
+                var state=await watch.Check(campusOnly,Has(Pref.PreferCampus),!monitorOnly);
                 if(!Active(id))return;
+                if(!SameConnection(epoch,originalLink)){Status("网络已变化，等待重新检测。");return;}
                 if(state==State.Login&&!loss.IsRunning)loss.Start();
                 for(int round=2;state==State.Login && round<=confirmCount;round++)
                 {
@@ -428,28 +457,12 @@ namespace CsuAssist
                         finally {confirmation=null;}
                     }
                     if(!Active(id))return;
-                    if(originalLink!=Portal.CurrentLink()){Status("网络已切换，等待下一轮检测。");return;}
-                    state=await watch.Check(campusOnly,Has(Pref.PreferCampus));
+                    if(!SameConnection(epoch,originalLink)){Status("网络已切换，等待下一轮检测。");return;}
+                    state=await watch.Check(campusOnly,Has(Pref.PreferCampus),!monitorOnly);
                     if(!Active(id))return;
+                    if(!SameConnection(epoch,originalLink)){Status("网络已变化，等待重新检测。");return;}
                 }
-                if(originalLink!=Portal.CurrentLink()){Status("网络已切换，等待下一轮检测。");return;}
-                if(Healthy(state)){Connected(state,false);return;}
-                AdjustInterval(state);
-                ShowDiagnostics(state,null,false);
-                ObserveLoss(state);
-                if(monitorOnly)
-                {
-                    if(state==State.Login)
-                    {
-                        Report("校园网需要登录，请点“打开认证页”手动登录。",!needsLoginSent,Pref.Failure,"校园网需要登录");
-                        needsLoginSent=true;
-                    }
-                    else Report(StateText(state),state==State.Error||state==State.BadCredentials);
-                    return;
-                }
-                if(state==State.Error||state==State.BadCredentials)
-                {StopForReview(LocalData.Load(LocalData.FileName),StateText(state));return;}
-                if(state!=State.Login){Report(StateText(state),false);return;}
+                if(!NeedsSignIn(state))return;
                 if(DateTime.UtcNow<nextPageCheck)return;
                 var data=LocalData.Load(LocalData.FileName);
                 if(!data.Enabled||data.NeedsReview||data.MonitorOnly)
@@ -459,29 +472,49 @@ namespace CsuAssist
                 {
                     Report("登录冷却中。"+cooling+"需要立即联网可手动登录。",false);return;
                 }
-                if(originalLink==null||originalLink!=Portal.CurrentLink())return;
+                if(originalLink==null||!SameConnection(epoch,originalLink))return;
                 bool attempted=false;
+                long oldAttempt=data.LastAttempt;
+                State finalCheck=State.Unreachable;
                 submitting=true;RefreshButtons();
                 Report("已连续 "+confirmCount+" 次确认需要登录，正在检查网页表单。",false);
                 string result;
                 try
                 {
                     result=await Browser.Run(ui.Handle,Path.Combine(LocalData.Root,"WebView2"),
-                        data,()=>Active(id)&&Portal.CurrentLink()==originalLink,()=>{
+                        data,()=>Active(id)&&SameConnection(epoch,originalLink),()=>{
                             // Commit the lock before the first operation that could expose credentials.
                             // Empty preflights and aborted navigations never consume a login attempt.
                             data.LastAttempt=DateTime.UtcNow.Ticks;
                             data.NeedsReview=true;
-                            LocalData.Save(LocalData.FileName,data);
+                            try {LocalData.Save(LocalData.FileName,data);}
+                            catch {data.LastAttempt=oldAttempt;data.NeedsReview=false;throw;}
                             attempted=true;
                             Report("登录表单检查通过，正在尝试登录。",false);
+                        },async ()=>{
+                            Status(campusOnly?"填表前正在复核校园网认证状态…":"填表前正在复查外网和校园网认证状态…");
+                            Portal.InvalidateNetworkCache();
+                            finalCheck=await watch.Check(campusOnly,Has(Pref.PreferCampus),true);
+                            return finalCheck==State.Login && Active(id) && SameConnection(epoch,originalLink);
                         });
                 }
                 catch {result="error";}
                 if(!Active(id))return;
-                if(!attempted && (result=="stopped" || originalLink!=Portal.CurrentLink()))
+                if(result=="stopped" || (!attempted && !SameConnection(epoch,originalLink)))
                 {
+                    // "stopped" is returned only before the credential script.
+                    if(attempted)
+                    {
+                        data.LastAttempt=oldAttempt;data.NeedsReview=false;
+                        LocalData.Save(LocalData.FileName,data);
+                    }
                     Report("网络已切换，未填写密码。等待下一轮检测。",false);
+                    return;
+                }
+                if(!attempted && result=="deferred")
+                {
+                    displayUntil=DateTime.MinValue;
+                    NeedsSignIn(finalCheck);
                     return;
                 }
                 if(!attempted && result=="network")
@@ -497,19 +530,19 @@ namespace CsuAssist
                     StopForReview(data,(attempted?"已尝试登录，":"尚未填表，")+ReasonCode(result)+"  "+Browser.Reason(result));
                     return;
                 }
-                var after=await Portal.Check();
+                var after=SameConnection(epoch,originalLink)?await Portal.Check():State.OtherNetwork;
                 if(!Active(id))return;
-                if(attempted && after!=State.Online && after!=State.BadCredentials && after!=State.Error)
+                if(attempted && SameConnection(epoch,originalLink) && after!=State.Online && after!=State.BadCredentials && after!=State.Error)
                 {
                     await Task.Delay(6000);
                     if(!Active(id))return;
-                    after=await Portal.Check();
+                    after=SameConnection(epoch,originalLink)?await Portal.Check():State.OtherNetwork;
                     if(!Active(id))return;
                 }
-                bool changed=originalLink!=Portal.CurrentLink();
+                bool changed=!SameConnection(epoch,originalLink);
                 if(after==State.Online && !changed)
                 {
-                    await ConfirmOnline(data,id,originalLink,attempted);
+                    await ConfirmOnline(data,id,originalLink,attempted,epoch);
                 }
                 else if(attempted && (changed||DelayChecks(after)))
                 {
@@ -518,6 +551,11 @@ namespace CsuAssist
                     AdjustInterval(changed?State.OtherNetwork:after);
                     Report(wait,true,Pref.Failure,"登录结果待确认",3);
                     ui.Diagnostics.Text=wait;displayedState=null;
+                }
+                else if(!attempted && (changed||after==State.NoLink||after==State.Unreachable||
+                    after==State.PortalUnavailable||after==State.DnsFailure||after==State.OtherNetwork))
+                {
+                    NeedsSignIn(changed?State.OtherNetwork:after);
                 }
                 else
                 {

@@ -122,7 +122,7 @@ namespace CsuAssist
     {
         Online, Login, Unreachable, Unknown, OtherNetwork, Error, Internet, ExternalIssue,
         NoLink, DnsFailure, DnsMismatch, VpnRoute, ProxyRequired, PortalUnavailable,
-        CertificateError, BadCredentials
+        CertificateError, BadCredentials, InternetOnly
     }
 
     internal static class Portal
@@ -580,6 +580,7 @@ namespace CsuAssist
         {
             switch(state) {
                 case State.Internet: return "外网探测正常，无需重新登录。";
+                case State.InternetOnly: return "外网可用，校园网仍要求认证。已跳过自动登录，请留意其他网卡或 VPN。";
                 case State.ExternalIssue: return "外网检测未通过，但校园网仍已认证，已跳过重登。";
                 case State.Online: return "校园网已认证，无需重新登录。";
                 case State.Login: return "认证页要求登录。";
