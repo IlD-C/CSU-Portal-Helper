@@ -1,0 +1,30 @@
+# Build output and local packages
+/bin/
+/obj/
+/artifacts/
+/.packages/
+*.dll
+*.exe
+*.nupkg
+*.zip
+*.pdb
+
+# Personal settings, browser state and troubleshooting logs
+**/CsuPortalHelper/settings.*
+**/WebView2/
+**/*.WebView2/
+*.dpapi*
+*.lnk
+*.log
+*.tmp
+events.txt
+.env
+.env.*
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
